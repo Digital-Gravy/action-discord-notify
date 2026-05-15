@@ -1,0 +1,73 @@
+name: 'Discord Notify'
+description: 'Posts a workflow-status Discord embed via a webhook. Wraps sarisia/actions-status-discord with Digital-Gravy defaults (color presets, optional role mention on failure).'
+branding:
+  icon: 'message-circle'
+  color: 'purple'
+
+inputs:
+  webhook:
+    description: 'Discord webhook URL. Pass as a secret.'
+    required: true
+  status:
+    description: 'Outcome to convey: "success" or "failure". Drives color preset.'
+    required: true
+  title:
+    description: 'Embed title. Keep short; the workflow URL is appended automatically.'
+    required: true
+  description:
+    description: 'Embed description body. Multi-line supported.'
+    required: false
+    default: ''
+  mention_role_id:
+    description: 'Discord role ID to ping. By convention this only fires on status=failure; success messages stay quiet. Leave empty for no ping.'
+    required: false
+    default: ''
+  nodetail:
+    description: 'When "true", suppress sarisia''s auto-appended commit / actor detail block. Useful for "pipeline is green" style messages.'
+    required: false
+    default: 'false'
+  username:
+    description: 'Override bot display name.'
+    required: false
+    default: 'GitHub Actions'
+  avatar_url:
+    description: 'Override bot avatar.'
+    required: false
+    default: 'https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png'
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve content (role ping on failure only)
+      id: resolve
+      shell: bash
+      env:
+        STATUS: ${{ inputs.status }}
+        ROLE_ID: ${{ inputs.mention_role_id }}
+      run: |
+        set -euo pipefail
+        if [ "$STATUS" = "failure" ] && [ -n "$ROLE_ID" ]; then
+          echo "content=<@&${ROLE_ID}>" >> "$GITHUB_OUTPUT"
+        else
+          echo "content=" >> "$GITHUB_OUTPUT"
+        fi
+        case "$STATUS" in
+          success) echo "color=0x00ff00" >> "$GITHUB_OUTPUT" ;;
+          failure) echo "color=0xff0000" >> "$GITHUB_OUTPUT" ;;
+          *)       echo "color=0x808080" >> "$GITHUB_OUTPUT" ;;
+        esac
+
+    - name: Send Discord notification
+      uses: sarisia/actions-status-discord@v1
+      with:
+        webhook: ${{ inputs.webhook }}
+        status: ${{ inputs.status }}
+        title: ${{ inputs.title }}
+        description: ${{ inputs.description }}
+        content: ${{ steps.resolve.outputs.content }}
+        url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        color: ${{ steps.resolve.outputs.color }}
+        username: ${{ inputs.username }}
+        avatar_url: ${{ inputs.avatar_url }}
+        nodetail: ${{ inputs.nodetail }}
+        noprefix: true
