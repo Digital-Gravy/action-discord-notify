@@ -22,8 +22,12 @@ inputs:
     description: 'Discord role ID to ping. By convention this only fires on status=failure; success messages stay quiet. Leave empty for no ping.'
     required: false
     default: ''
+  compact:
+    description: 'When "true", replace sarisia''s context fields with a linked commit summary and commit author, and suppress the embed timestamp.'
+    required: false
+    default: 'false'
   nodetail:
-    description: 'When "true", suppress sarisia''s auto-appended commit / actor detail block. Useful for "pipeline is green" style messages.'
+    description: 'When "true", suppress sarisia''s auto-appended repository, ref, event, actor, and workflow fields. Useful for "pipeline is green" style messages.'
     required: false
     default: 'false'
   username:
@@ -38,24 +42,87 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Resolve content (role ping on failure only)
+    - name: Resolve notification
       id: resolve
       shell: bash
       env:
         STATUS: ${{ inputs.status }}
         ROLE_ID: ${{ inputs.mention_role_id }}
+        DESCRIPTION: ${{ inputs.description }}
+        COMPACT: ${{ inputs.compact }}
+        NODETAIL: ${{ inputs.nodetail }}
       run: |
         set -euo pipefail
-        if [ "$STATUS" = "failure" ] && [ -n "$ROLE_ID" ]; then
-          echo "content=<@&${ROLE_ID}>" >> "$GITHUB_OUTPUT"
-        else
-          echo "content=" >> "$GITHUB_OUTPUT"
-        fi
-        case "$STATUS" in
-          success) echo "color=0x00ff00" >> "$GITHUB_OUTPUT" ;;
-          failure) echo "color=0xff0000" >> "$GITHUB_OUTPUT" ;;
-          *)       echo "color=0x808080" >> "$GITHUB_OUTPUT" ;;
-        esac
+        node <<'NODE'
+        const fs = require('node:fs');
+        const { randomUUID } = require('node:crypto');
+
+        function setOutput(name, value) {
+          const delimiter = `action_output_${randomUUID()}`;
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `${name}<<${delimiter}\n${value}\n${delimiter}\n`,
+          );
+        }
+
+        function escapeMarkdown(value) {
+          return value.replace(/([\\`*_{}\[\]()<>#+\-.!|])/g, '\\$1');
+        }
+
+        const status = process.env.STATUS;
+        const compact = process.env.COMPACT.toLowerCase() === 'true';
+        const roleId = process.env.ROLE_ID;
+
+        setOutput(
+          'content',
+          status === 'failure' && roleId ? `<@&${roleId}>` : '',
+        );
+
+        setOutput(
+          'color',
+          status === 'success'
+            ? '0x00ff00'
+            : status === 'failure'
+              ? '0xff0000'
+              : '0x808080',
+        );
+
+        let description = process.env.DESCRIPTION;
+
+        if (compact) {
+          const event = JSON.parse(
+            fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'),
+          );
+          const commit = event.head_commit ?? {};
+          const sha = commit.id || process.env.GITHUB_SHA;
+          const shortSha = sha.slice(0, 7);
+          const rawSubject = (commit.message || '').split(/\r?\n/, 1)[0].trim();
+          const subjectCharacters = Array.from(rawSubject);
+          const subject = subjectCharacters.length > 180
+            ? `${subjectCharacters.slice(0, 179).join('')}…`
+            : rawSubject;
+          const author =
+            commit.author?.username ||
+            commit.author?.name ||
+            event.sender?.login ||
+            process.env.GITHUB_ACTOR;
+          const commitUrl =
+            `${process.env.GITHUB_SERVER_URL}/` +
+            `${process.env.GITHUB_REPOSITORY}/commit/${sha}`;
+          const linkedCommit = subject
+            ? `[\`${shortSha}\` ${escapeMarkdown(subject)}](${commitUrl})`
+            : `[\`${shortSha}\`](${commitUrl})`;
+          const commitDetail = `${linkedCommit} by ${escapeMarkdown(author)}`;
+
+          description = description
+            ? `${description}\n${commitDetail}`
+            : commitDetail;
+        }
+
+        setOutput('description', description);
+        setOutput('nodetail', compact ? 'true' : process.env.NODETAIL);
+        setOutput('notimestamp', compact ? 'true' : 'false');
+        NODE
 
     - name: Send Discord notification
       uses: sarisia/actions-status-discord@v1
@@ -63,11 +130,12 @@ runs:
         webhook: ${{ inputs.webhook }}
         status: ${{ inputs.status }}
         title: ${{ inputs.title }}
-        description: ${{ inputs.description }}
+        description: ${{ steps.resolve.outputs.description }}
         content: ${{ steps.resolve.outputs.content }}
         url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         color: ${{ steps.resolve.outputs.color }}
         username: ${{ inputs.username }}
         avatar_url: ${{ inputs.avatar_url }}
-        nodetail: ${{ inputs.nodetail }}
+        nodetail: ${{ steps.resolve.outputs.nodetail }}
         noprefix: true
+        notimestamp: ${{ steps.resolve.outputs.notimestamp }}

@@ -29,6 +29,22 @@ Use it once with `if: success()` and once with `if: failure()` to drive separate
     mention_role_id: ${{ vars.DISCORD_ETCH_GROUP_ID }}
 ```
 
+For a compact pipeline alert containing only the linked commit and its author:
+
+```yaml
+- name: Notify on failure
+  if: failure()
+  uses: Digital-Gravy/action-discord-notify@v1
+  with:
+    webhook: ${{ secrets.DISCORD_WEBHOOK }}
+    status: failure
+    title: '❌ Etch CI is broken'
+    mention_role_id: ${{ vars.DISCORD_ETCH_GROUP_ID }}
+    compact: 'true'
+```
+
+This renders the description as, for example, ``[`dbb35ff` feat: render link fields](https://github.com/Digital-Gravy/etch/commit/dbb35ff...) by Hakira-Shymuy``. The title links to the failed workflow run.
+
 ## Inputs
 
 | Input | Required | Default | Description |
@@ -38,7 +54,8 @@ Use it once with `if: success()` and once with `if: failure()` to drive separate
 | `title` | Yes | — | Embed title. |
 | `description` | No | `''` | Embed body. Multi-line supported. |
 | `mention_role_id` | No | `''` | Discord role ID. Only pinged when `status=failure`. Leave empty to never ping. |
-| `nodetail` | No | `'false'` | When `'true'`, suppress the auto-appended commit / actor detail block. |
+| `compact` | No | `'false'` | Replace Sarisia's context fields with a linked commit summary and commit author, and suppress the embed timestamp. |
+| `nodetail` | No | `'false'` | Suppress Sarisia's repository, ref, event, actor, and workflow fields. Ignored when `compact=true`. |
 | `username` | No | `'GitHub Actions'` | Bot display name. |
 | `avatar_url` | No | GitHub Mark | Bot avatar URL. |
 
@@ -46,6 +63,7 @@ Use it once with `if: success()` and once with `if: failure()` to drive separate
 
 - The workflow run URL is wired automatically; you do not need to pass `url`.
 - `mention_role_id` is ignored on `status=success` by design — success messages stay quiet so the channel doesn't get pinged on every green pipeline.
+- `compact` uses the push event's head commit. It falls back to the workflow SHA and actor when head-commit metadata is unavailable. A supplied `description` is retained above the generated commit line.
 - For "pipeline recovered" messaging (only notify success when the previous run was a failure), keep the decision logic in your calling workflow (`actions/github-script` querying previous runs) and gate the step with `if:`. This action does not implement run-history awareness.
 
 ## Development
